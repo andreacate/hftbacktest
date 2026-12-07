@@ -28,6 +28,14 @@ Metrics
 
 .. autoclass:: hftbacktest.stats.MaxDrawdown
 
+.. autoclass:: hftbacktest.stats.MaxDrawdownPercent
+
+.. autoclass:: hftbacktest.stats.MaxDrawdownDuration
+
+.. autoclass:: hftbacktest.stats.AverageDrawdown
+
+.. autoclass:: hftbacktest.stats.AverageDrawdownPercent
+
 .. autoclass:: hftbacktest.stats.ReturnOverMDD
 
 .. autoclass:: hftbacktest.stats.ReturnOverTrade

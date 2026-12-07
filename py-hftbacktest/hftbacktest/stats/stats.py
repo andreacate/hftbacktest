@@ -15,9 +15,10 @@ from .metrics import (
     DailyTradingValue,
     ReturnOverMDD,
     ReturnOverTrade,
-    MaxPositionValue, DailyNumberOfTrades
+    MaxPositionValue, DailyNumberOfTrades,
+    MaxDrawdownPercent, MaxDrawdownDuration, AverageDrawdown, AverageDrawdownPercent,
 )
-from .utils import resample, monthly, daily, hourly
+from .utils import drawdown_series, resample, monthly, daily, hourly
 
 
 def compute_metrics(
@@ -82,7 +83,7 @@ class Stats:
 
     def plot(self, price_as_ret: bool = False, backend: Literal['matplotlib', 'holoviews'] = 'matplotlib'):
         """
-        Plots the equity curves and positions over time along with the price chart.
+        Plots the equity curves, positions, price, and percentage drawdown over time.
 
         Args:
             price_as_ret: Plots the price chart in cumulative returns if set to `True`; otherwise, it plots the price
@@ -177,14 +178,20 @@ class Stats:
         plt2 = pos_plt.opts(yformatter='$%d') * px_plt
         plt2.opts(multi_y=True, width=1000, height=400, legend_position='right', show_grid=True)
 
-        return (plt1.relabel('Equity') + plt2.relabel('Position')).cols(1)
+        _, drawdown_pct = drawdown_series(entire_df, kwargs.get('book_size'))
+        dd_plt = hv.Curve(
+            (entire_df['timestamp'], -drawdown_pct),
+            label='Drawdown',
+            vdims=['Drawdown (%)']
+        ).opts(xlabel='timestamp', ylabel='Drawdown (%)', color='red', show_grid=True)
+        return (plt1.relabel('Equity') + plt2.relabel('Position') + dd_plt).cols(1)
 
     def plot_matplotlib(self, price_as_ret: bool = False):
         from matplotlib import pyplot as plt
 
-        fig, (ax1, ax2) = plt.subplots(2, 1, sharex=True)
-        fig.subplots_adjust(hspace=0)
-        fig.set_size_inches(10, 6)
+        fig, (ax1, ax2, ax3) = plt.subplots(3, 1, sharex=True)
+        fig.subplots_adjust(hspace=0.08)
+        fig.set_size_inches(10, 8)
 
         entire_df = self.entire
         kwargs = self.kwargs
@@ -241,6 +248,13 @@ class Stats:
         ax2_.set_ylabel('Price')
         ax2.grid()
 
+        _, drawdown_pct = drawdown_series(entire_df, kwargs.get('book_size'))
+        ax3.plot(entire_df['timestamp'], -drawdown_pct, color='tab:red', label='Drawdown')
+        ax3.axhline(0, color='black', linewidth=0.8)
+        ax3.set_ylabel('Drawdown (%)')
+        ax3.set_xlabel('Timestamp')
+        ax3.grid()
+
         #display(plt.gcf())
         plt.close()
 
@@ -256,7 +270,11 @@ class Record(ABC):
         DailyTradingValue,
         ReturnOverMDD,
         ReturnOverTrade,
-        MaxPositionValue
+        MaxPositionValue,
+        MaxDrawdownPercent,
+        MaxDrawdownDuration,
+        AverageDrawdown,
+        AverageDrawdownPercent,
     )
 
     def __init__(self, data: NDArray | pl.DataFrame):
@@ -353,7 +371,11 @@ class Record(ABC):
                      :class:`DailyTradingValue <metrics.DailyTradingValue>`,
                      :class:`ReturnOverMDD <metrics.ReturnOverMDD>`,
                      :class:`ReturnOverTrade <metrics.rTrade>`, and
-                     :class:`MaxPositionValue <metrics.MaxPositionValue>`.
+                     :class:`MaxPositionValue <metrics.MaxPositionValue>`,
+                     :class:`MaxDrawdownPercent <metrics.MaxDrawdownPercent>`,
+                     :class:`MaxDrawdownDuration <metrics.MaxDrawdownDuration>`,
+                     :class:`AverageDrawdown <metrics.AverageDrawdown>`, and
+                     :class:`AverageDrawdownPercent <metrics.AverageDrawdownPercent>`.
             kwargs: Keyword arguments that will be used to construct the `Metric` instance.
 
         Returns:

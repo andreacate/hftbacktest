@@ -4,7 +4,12 @@ from typing import Mapping, Dict, Any
 
 import polars as pl
 import numpy as np
-from .utils import get_total_days, get_num_samples_per_day
+from .utils import (
+    drawdown_series,
+    get_total_days,
+    get_num_samples_per_day,
+    max_drawdown_duration_days,
+)
 
 
 class Metric(ABC):
@@ -182,15 +187,67 @@ class MaxDrawdown(Metric):
         self.book_size = book_size
 
     def compute(self, df: pl.DataFrame, context: Dict[str, Any]) -> Mapping[str, Any]:
-        equity = df['equity_wo_fee'] - df['fee']
-
-        max_equity = equity.cum_max()
-        dd = equity - max_equity
+        dd, _ = drawdown_series(df)
 
         if self.book_size is not None:
             dd /= self.book_size
 
-        return {self.name: abs(dd.min())}
+        valid = dd[np.isfinite(dd)]
+        return {self.name: float(np.max(-valid)) if len(valid) else float('nan')}
+
+
+class MaxDrawdownPercent(Metric):
+    """Maximum peak-to-trough drawdown as a percentage of the prior peak.
+
+    ``book_size``, when provided, is treated as starting capital added to the
+    recorded net-equity series before calculating the percentage denominator.
+    The result is expressed in percentage points (for example, ``12.5`` means
+    a 12.5% drawdown). Non-positive peaks are excluded because a percentage
+    drawdown is not defined relative to them.
+    """
+
+    def __init__(self, name: str = None, book_size: float | None = None):
+        self.name = name if name is not None else 'MaxDrawdownPercent'
+        self.book_size = book_size
+
+    def compute(self, df: pl.DataFrame, context: Dict[str, Any]) -> Mapping[str, Any]:
+        _, drawdown_pct = drawdown_series(df, self.book_size)
+        return {self.name: float(np.nanmax(drawdown_pct)) if np.isfinite(drawdown_pct).any() else float('nan')}
+
+
+class AverageDrawdown(Metric):
+    """Average absolute drawdown across observations, including zero-drawdown periods."""
+
+    def __init__(self, name: str = None):
+        self.name = name if name is not None else 'AverageDrawdown'
+
+    def compute(self, df: pl.DataFrame, context: Dict[str, Any]) -> Mapping[str, Any]:
+        drawdown, _ = drawdown_series(df)
+        valid = drawdown[np.isfinite(drawdown)]
+        return {self.name: float(np.mean(-valid)) if len(valid) else float('nan')}
+
+
+class AverageDrawdownPercent(Metric):
+    """Average percentage drawdown across observations, including zero-drawdown periods."""
+
+    def __init__(self, name: str = None, book_size: float | None = None):
+        self.name = name if name is not None else 'AverageDrawdownPercent'
+        self.book_size = book_size
+
+    def compute(self, df: pl.DataFrame, context: Dict[str, Any]) -> Mapping[str, Any]:
+        _, drawdown_pct = drawdown_series(df, self.book_size)
+        valid = drawdown_pct[np.isfinite(drawdown_pct)]
+        return {self.name: float(np.mean(valid)) if len(valid) else float('nan')}
+
+
+class MaxDrawdownDuration(Metric):
+    """Longest peak-to-recovery duration in days; an ongoing drawdown ends at the last sample."""
+
+    def __init__(self, name: str = None):
+        self.name = name if name is not None else 'MaxDrawdownDuration'
+
+    def compute(self, df: pl.DataFrame, context: Dict[str, Any]) -> Mapping[str, Any]:
+        return {self.name: max_drawdown_duration_days(df)}
 
 
 class NumberOfTrades(Metric):
