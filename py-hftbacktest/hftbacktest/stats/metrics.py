@@ -174,12 +174,15 @@ class ReturnOverTrade(Metric):
 
 class MaxDrawdown(Metric):
     """
-    Maximum Drawdown
+    Maximum drawdown.
 
     Parameters:
         name: Name of this metric. The default value is `MaxDrawdown`.
-        book_size: If the book size, or capital allocation, is set, the metric is divided by the book size to express it
-                   as a percentage ratio of the book size; otherwise, the metric is in raw units.
+        book_size: If set, the maximum absolute drawdown is divided by this value
+                   and returned as a fraction. Otherwise, the result is in the
+                   net-equity units. This retains the historical normalization;
+                   use :class:`MaxDrawdownPercent` for percentages relative to
+                   book size plus running peak equity.
     """
 
     def __init__(self, name: str = None, book_size: float | None = None):
@@ -189,21 +192,21 @@ class MaxDrawdown(Metric):
     def compute(self, df: pl.DataFrame, context: Dict[str, Any]) -> Mapping[str, Any]:
         dd, _ = drawdown_series(df)
 
-        if self.book_size is not None:
-            dd /= self.book_size
-
         valid = dd[np.isfinite(dd)]
-        return {self.name: float(np.max(-valid)) if len(valid) else float('nan')}
+        value = float(np.max(-valid)) if len(valid) else float('nan')
+        if self.book_size is not None:
+            value = float(np.divide(value, self.book_size))
+        return {self.name: value}
 
 
 class MaxDrawdownPercent(Metric):
-    """Maximum peak-to-trough drawdown as a percentage of the prior peak.
+    """Maximum peak-to-trough drawdown in percentage points.
 
-    ``book_size``, when provided, is treated as starting capital added to the
-    recorded net-equity series before calculating the percentage denominator.
-    The result is expressed in percentage points (for example, ``12.5`` means
-    a 12.5% drawdown). Non-positive peaks are excluded because a percentage
-    drawdown is not defined relative to them.
+    ``book_size`` is required and represents starting capital. The denominator
+    is ``book_size + running peak net equity``; for example, ``12.5`` means a
+    12.5% drawdown. Without ``book_size`` the result is NaN, since a percentage
+    relative to a zero-start equity peak is undefined. Samples with a
+    non-positive denominator are ignored.
     """
 
     def __init__(self, name: str = None, book_size: float | None = None):
@@ -212,23 +215,39 @@ class MaxDrawdownPercent(Metric):
 
     def compute(self, df: pl.DataFrame, context: Dict[str, Any]) -> Mapping[str, Any]:
         _, drawdown_pct = drawdown_series(df, self.book_size)
-        return {self.name: float(np.nanmax(drawdown_pct)) if np.isfinite(drawdown_pct).any() else float('nan')}
+        valid = drawdown_pct[np.isfinite(drawdown_pct)]
+        return {self.name: float(np.max(valid)) if len(valid) else float('nan')}
 
 
 class AverageDrawdown(Metric):
-    """Average absolute drawdown across observations, including zero-drawdown periods."""
+    """Average drawdown across finite observations, including zero-drawdown periods.
 
-    def __init__(self, name: str = None):
+    The result is always in net-equity units. ``book_size`` is accepted so this
+    metric can be constructed alongside book-size-aware metric classes using
+    the same ``Record.stats`` keyword arguments; it does not change this
+    absolute value. Use :class:`AverageDrawdownPercent` for a percentage-point
+    result relative to ``book_size + running peak net equity``.
+    """
+
+    def __init__(self, name: str = None, book_size: float | None = None):
         self.name = name if name is not None else 'AverageDrawdown'
+        self.book_size = book_size
 
     def compute(self, df: pl.DataFrame, context: Dict[str, Any]) -> Mapping[str, Any]:
         drawdown, _ = drawdown_series(df)
         valid = drawdown[np.isfinite(drawdown)]
-        return {self.name: float(np.mean(-valid)) if len(valid) else float('nan')}
+        value = np.mean(-valid) if len(valid) else float('nan')
+        return {self.name: float(value)}
 
 
 class AverageDrawdownPercent(Metric):
-    """Average percentage drawdown across observations, including zero-drawdown periods."""
+    """Average drawdown in percentage points, including zero-drawdown periods.
+
+    ``book_size`` is required and represents starting capital. Each finite
+    drawdown is divided by ``book_size + running peak net equity``. Without
+    ``book_size`` the result is NaN; samples with a non-positive denominator
+    are excluded.
+    """
 
     def __init__(self, name: str = None, book_size: float | None = None):
         self.name = name if name is not None else 'AverageDrawdownPercent'
@@ -241,7 +260,10 @@ class AverageDrawdownPercent(Metric):
 
 
 class MaxDrawdownDuration(Metric):
-    """Longest peak-to-recovery duration in days; an ongoing drawdown ends at the last sample."""
+    """Longest peak-to-recovery duration in days as a plain Python float.
+
+    An ongoing drawdown ends at the last finite equity sample.
+    """
 
     def __init__(self, name: str = None):
         self.name = name if name is not None else 'MaxDrawdownDuration'

@@ -16,7 +16,6 @@ from .metrics import (
     ReturnOverMDD,
     ReturnOverTrade,
     MaxPositionValue, DailyNumberOfTrades,
-    MaxDrawdownPercent, MaxDrawdownDuration, AverageDrawdown, AverageDrawdownPercent,
 )
 from .utils import drawdown_series, resample, monthly, daily, hourly
 
@@ -83,7 +82,9 @@ class Stats:
 
     def plot(self, price_as_ret: bool = False, backend: Literal['matplotlib', 'holoviews'] = 'matplotlib'):
         """
-        Plots the equity curves, positions, price, and percentage drawdown over time.
+        Plots the equity curves, positions, price, and drawdown over time.
+        Drawdown is shown as a percentage when ``book_size`` was provided to
+        :meth:`Record.stats`; otherwise it is shown in absolute net-equity units.
 
         Args:
             price_as_ret: Plots the price chart in cumulative returns if set to `True`; otherwise, it plots the price
@@ -99,6 +100,9 @@ class Stats:
 
     def plot_holoviews(self, price_as_ret: bool = False):
         import holoviews as hv
+
+        if not hv.Store.renderers:
+            hv.extension('bokeh')
 
         entire_df = self.entire
         kwargs = self.kwargs
@@ -178,18 +182,25 @@ class Stats:
         plt2 = pos_plt.opts(yformatter='$%d') * px_plt
         plt2.opts(multi_y=True, width=1000, height=400, legend_position='right', show_grid=True)
 
-        _, drawdown_pct = drawdown_series(entire_df, kwargs.get('book_size'))
+        drawdown, drawdown_pct = drawdown_series(entire_df, kwargs.get('book_size'))
+        if kwargs.get('book_size') is None:
+            drawdown_values = drawdown
+            drawdown_label = 'Drawdown (absolute units)'
+        else:
+            drawdown_values = -drawdown_pct
+            drawdown_label = 'Drawdown (%)'
         dd_plt = hv.Curve(
-            (entire_df['timestamp'], -drawdown_pct),
+            (entire_df['timestamp'], drawdown_values),
             label='Drawdown',
-            vdims=['Drawdown (%)']
-        ).opts(xlabel='timestamp', ylabel='Drawdown (%)', color='red', show_grid=True)
+            vdims=[drawdown_label]
+        ).opts(xlabel='timestamp', ylabel=drawdown_label, color='red', show_grid=True)
         return (plt1.relabel('Equity') + plt2.relabel('Position') + dd_plt).cols(1)
 
     def plot_matplotlib(self, price_as_ret: bool = False):
         from matplotlib import pyplot as plt
 
         fig, (ax1, ax2, ax3) = plt.subplots(3, 1, sharex=True)
+        # The extra panel needs height and a small gap to keep all three axes legible.
         fig.subplots_adjust(hspace=0.08)
         fig.set_size_inches(10, 8)
 
@@ -248,10 +259,16 @@ class Stats:
         ax2_.set_ylabel('Price')
         ax2.grid()
 
-        _, drawdown_pct = drawdown_series(entire_df, kwargs.get('book_size'))
-        ax3.plot(entire_df['timestamp'], -drawdown_pct, color='tab:red', label='Drawdown')
+        drawdown, drawdown_pct = drawdown_series(entire_df, kwargs.get('book_size'))
+        if kwargs.get('book_size') is None:
+            drawdown_values = drawdown
+            drawdown_label = 'Drawdown (absolute units)'
+        else:
+            drawdown_values = -drawdown_pct
+            drawdown_label = 'Drawdown (%)'
+        ax3.plot(entire_df['timestamp'], drawdown_values, color='tab:red', label='Drawdown')
         ax3.axhline(0, color='black', linewidth=0.8)
-        ax3.set_ylabel('Drawdown (%)')
+        ax3.set_ylabel(drawdown_label)
         ax3.set_xlabel('Timestamp')
         ax3.grid()
 
@@ -271,10 +288,6 @@ class Record(ABC):
         ReturnOverMDD,
         ReturnOverTrade,
         MaxPositionValue,
-        MaxDrawdownPercent,
-        MaxDrawdownDuration,
-        AverageDrawdown,
-        AverageDrawdownPercent,
     )
 
     def __init__(self, data: NDArray | pl.DataFrame):
@@ -354,7 +367,14 @@ class Record(ABC):
 
         .. code-block:: python
 
-            stats = record.stats([SR('SR365', trading_days_per_year=365), AnnualRet(trading_days_per_year=365)]
+            stats = record.stats([SR('SR365', trading_days_per_year=365), AnnualRet(trading_days_per_year=365)])
+
+            from hftbacktest.stats import MaxDrawdownPercent, MaxDrawdownDuration
+
+            stats = record.stats(
+                metrics=[*Record.DEFAULT_METRICS, MaxDrawdownPercent, MaxDrawdownDuration],
+                book_size=100000,
+            )
 
 
         Args:
@@ -370,12 +390,13 @@ class Record(ABC):
                      :class:`DailyNumberOfTrades <metrics.DailyNumberOfTrades>`,
                      :class:`DailyTradingValue <metrics.DailyTradingValue>`,
                      :class:`ReturnOverMDD <metrics.ReturnOverMDD>`,
-                     :class:`ReturnOverTrade <metrics.rTrade>`, and
-                     :class:`MaxPositionValue <metrics.MaxPositionValue>`,
-                     :class:`MaxDrawdownPercent <metrics.MaxDrawdownPercent>`,
+                     :class:`ReturnOverTrade <metrics.ReturnOverTrade>`, and
+                     :class:`MaxPositionValue <metrics.MaxPositionValue>`.
+                     The new :class:`MaxDrawdownPercent <metrics.MaxDrawdownPercent>`,
                      :class:`MaxDrawdownDuration <metrics.MaxDrawdownDuration>`,
                      :class:`AverageDrawdown <metrics.AverageDrawdown>`, and
-                     :class:`AverageDrawdownPercent <metrics.AverageDrawdownPercent>`.
+                     :class:`AverageDrawdownPercent <metrics.AverageDrawdownPercent>`
+                     metrics are opt-in and must be added explicitly.
             kwargs: Keyword arguments that will be used to construct the `Metric` instance.
 
         Returns:
